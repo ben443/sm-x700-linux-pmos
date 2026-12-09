@@ -82,16 +82,9 @@ jobs:
 
       - name: Initialize pmbootstrap for gts8wifi
         run: |
-          # Initialize the pmbootstrap work area. Use its supported, non-interactive
-          # option rather than piping an empty answer into every init prompt.
-          pmbootstrap init --shallow-initial-clone -y
-
-          # `channel` is not a pmbootstrap config key. Channels are represented by
-          # the aports branch in current pmbootstrap releases.
-          pmbootstrap config aports_branch edge
-          pmbootstrap config vendor samsung
+          # Initialize pmbootstrap without unsupported config commands.
+          yes "" | pmbootstrap init --shallow-initial-clone
           pmbootstrap config device gts8wifi
-          pmbootstrap config init systemd
           pmbootstrap config ui plasma-desktop
           pmbootstrap config user user
           pmbootstrap config hostname gts8wifi
