@@ -1,4 +1,4 @@
-name: Build gts8wifi kernel
+name: Build gts8wifi kernel and postmarketOS rootfs
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: gts8wifi-kernel-${{ github.ref }}
+  group: gts8wifi-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -50,6 +50,83 @@ jobs:
             kernel/work/out/Image
             kernel/work/out/sm8450-samsung-gts8wifi.dtb
             kernel/work/out/.config
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  rootfs:
+    name: Build postmarketOS rootfs and boot payload
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install pmbootstrap dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            abootimg binfmt-support cpio device-tree-compiler dosfstools \
+            e2fsprogs fakeroot file git kmod lz4 lzop mtools openssl \
+            parted psmisc python3 qemu-user-static rsync squashfs-tools \
+            unzip util-linux xmlstarlet xz-utils zstd
+
+      - name: Install pmbootstrap
+        run: |
+          git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git "$RUNNER_TEMP/pmbootstrap"
+          mkdir -p "$HOME/.local/bin"
+          ln -s "$RUNNER_TEMP/pmbootstrap/pmbootstrap.py" "$HOME/.local/bin/pmbootstrap"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/pmbootstrap" --version
+
+      - name: Initialize pmbootstrap for gts8wifi
+        run: |
+          # Initialize the pmbootstrap work area, then explicitly set the port's
+          # channel, device and install choices so the build is reproducible.
+          yes "" | pmbootstrap init --shallow-initial-clone
+          pmbootstrap config channel edge
+          pmbootstrap config vendor samsung
+          pmbootstrap config device gts8wifi
+          pmbootstrap config init systemd
+          pmbootstrap config ui plasma-desktop
+          pmbootstrap config user user
+          pmbootstrap config hostname gts8wifi
+          pmbootstrap config jobs "$(nproc)"
+
+      - name: Add this repository's pmaports packages
+        run: |
+          pmaports="$(pmbootstrap config aports)"
+          ./device/pmaports/install-to-pmaports.sh "$pmaports"
+          pmbootstrap checksum hexagonrpcd linux-postmarketos-qcom-sm8450 device-samsung-gts8wifi
+
+      - name: Install postmarketOS and build rootfs
+        run: |
+          # The password is only for this CI-built image; change it after boot.
+          pmbootstrap install --password pmos-ci
+          pmbootstrap export
+
+      - name: Collect boot payload
+        run: |
+          mkdir -p "$RUNNER_TEMP/pmos-boot"
+          work="$(pmbootstrap config work)"
+          boot="$work/chroot_rootfs_samsung-gts8wifi/boot"
+          test -d "$boot"
+          cp -a "$boot/." "$RUNNER_TEMP/pmos-boot/"
+          cat > "$RUNNER_TEMP/pmos-boot/README.txt" <<'EOF'
+          Contents are the postmarketOS /boot output (kernel, device tree and initramfs) from pmbootstrap.
+          The final Samsung-flashable boot.img is not built here: boot/build-boot-img.sh also requires
+          the stock Samsung boot ramdisk from the user's own firmware. See docs/INSTALL.md and boot/README.md.
+          CI image login password: pmos-ci (change it after boot).
+          EOF
+
+      - name: Upload rootfs and boot payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: gts8wifi-pmos-${{ github.sha }}
+          path: |
+            /tmp/postmarketOS-export/*
+            ${{ runner.temp }}/pmos-boot/
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
