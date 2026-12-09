@@ -1,0 +1,55 @@
+name: Build gts8wifi kernel
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gts8wifi-kernel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kernel:
+    name: Build SM-X700 kernel and DTB
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install kernel build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            bc bison build-essential ca-certificates curl dwarves flex \
+            gcc-aarch64-linux-gnu git libelf-dev libncurses-dev libssl-dev \
+            python3
+
+      - name: Cache upstream kernel archive
+        uses: actions/cache@v4
+        with:
+          path: kernel/work/linux.tar.gz
+          key: linux-sm8450-bf1d29fced6e156dd6090a9b6600a8c44259c114
+
+      - name: Build kernel Image and device tree
+        run: |
+          chmod +x kernel/build.sh
+          CROSS_COMPILE=aarch64-linux-gnu- ./kernel/build.sh
+
+      - name: Upload kernel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gts8wifi-kernel-${{ github.sha }}
+          path: |
+            kernel/work/out/Image
+            kernel/work/out/sm8450-samsung-gts8wifi.dtb
+            kernel/work/out/.config
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
