@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# On-device boot.img builder (and optional flasher) for Samsung Galaxy Tab S8 (SM-X700).
+# Runs natively on the tablet (aarch64 postmarketOS) so kernel / initramfs updates in /boot
+# can be wrapped into a layout-audited uniLoader boot.img without a PC round-trip.
+#
+# Usage (on the tablet):
+#   sudo tools/gts8wifi-boot-update [options]
+#
+# Options:
+#   --boot DIR            Input /boot directory (default: /boot)
+#   --out DIR             Output directory (default: /var/lib/gts8wifi/boot-out)
+#   --stock-ramdisk FILE  Samsung stock ramdisk (default: auto-extracted once from
+#                         /dev/disk/by-partlabel/boot into /var/lib/gts8wifi/stock-boot-ramdisk)
+#   --stock-fdt FILE      Optional live stock Android FDT for extra reservation auditing
+#   --uniloader-src DIR   Local upstream uniLoader checkout (default: /usr/src/uniloader
+#                         if present, else cached in /var/lib/gts8wifi/cache/uniLoader.git)
+#   --append-bootargs S   Extra kernel cmdline arguments
+#   --flash               Write the audited boot.img to /dev/disk/by-partlabel/boot
+#                         (default: build-only, never touches the block device)
+#   --yes                 Skip interactive confirmation when --flash is set
+#   --no-backup           Skip backing up the current boot partition before --flash
+#
+# Required packages on the tablet:
+#   apk add build-base dtc mkbootimg python3 git patch file bash
+set -euo pipefail
+
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+repo_root=$(cd "$here/.." && pwd)
+
+BOOT_DIR=/boot
+STATE_DIR=/var/lib/gts8wifi
+OUT_DIR=$STATE_DIR/boot-out
+BOOT_PART=/dev/disk/by-partlabel/boot
+STOCK_RAMDISK=
+STOCK_FDT=
+UNILOADER_SRC=
+APPEND_BOOTARGS=
+DO_FLASH=0
+ASSUME_YES=0
+DO_BACKUP=1
+
+while [ $# -gt 0 ]; do
+    case $1 in
+        --boot) BOOT_DIR=$2; shift 2 ;;
+        --out) OUT_DIR=$2; shift 2 ;;
+        --stock-ramdisk) STOCK_RAMDISK=$2; shift 2 ;;
+        --stock-fdt) STOCK_FDT=$2; shift 2 ;;
+        --uniloader-src) UNILOADER_SRC=$2; shift 2 ;;
+        --append-bootargs) APPEND_BOOTARGS=$2; shift 2 ;;
+        --flash) DO_FLASH=1; shift ;;
+        --yes) ASSUME_YES=1; shift ;;
+        --no-backup) DO_BACKUP=0; shift ;;
+        -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+        *) echo "unknown option: $1" >&2; exit 2 ;;
+    esac
+done
+
+die() { echo "error: $*" >&2; exit 1; }
+
+if [ "$(uname -m)" != aarch64 ]; then
+    echo "warning: running on $(uname -m), not native aarch64 (will use CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-})" >&2
+else
+    export CROSS_COMPILE=""
+fi
+
+for cmd in gcc nm make fdtget fdtput python3 patch file; do
+    command -v "$cmd" >/dev/null 2>&1 || die "missing required tool: $cmd (apk add build-base dtc mkbootimg python3 git patch file)"
+done
+if ! command -v mkbootimg >/dev/null 2>&1 && ! command -v mkbootimg.py >/dev/null 2>&1; then
+    die "missing mkbootimg (apk add mkbootimg)"
+fi
+
+mkdir -p "$STATE_DIR" "$OUT_DIR"
+
+# 1. Resolve or auto-extract Samsung's stock ramdisk from the currently flashed boot partition.
+#    Since uniLoader boot images always carry Samsung's stock ramdisk as the Android ramdisk
+#    member, extracting it from /dev/disk/by-partlabel/boot works even after Linux is installed.
+if [ -z "$STOCK_RAMDISK" ]; then
+    STOCK_RAMDISK=$STATE_DIR/stock-boot-ramdisk
+    if [ ! -f "$STOCK_RAMDISK" ]; then
+        [ "$(id -u)" = 0 ] || die "run as root to read $BOOT_PART (or pass --stock-ramdisk FILE)"
+        [ -b "$BOOT_PART" ] || die "boot partition block device not found: $BOOT_PART (pass --stock-ramdisk FILE)"
+        echo ">> extracting stock ramdisk from $BOOT_PART -> $STOCK_RAMDISK"
+        python3 "$here/unpack-boot-ramdisk.py" "$BOOT_PART" "$STOCK_RAMDISK"
+        sha256sum "$STOCK_RAMDISK" > "$STOCK_RAMDISK.sha256"
+    fi
+fi
+[ -f "$STOCK_RAMDISK" ] || die "stock ramdisk not found: $STOCK_RAMDISK"
+
+# 2. Build & statically audit boot.img using the shared boot/build-from-pmos.sh pipeline.
+export CACHE_DIR=${CACHE_DIR:-$STATE_DIR/cache}
+build_args=(
+    --boot "$BOOT_DIR"
+    --stock-ramdisk "$STOCK_RAMDISK"
+    --out "$OUT_DIR"
+)
+if [ -z "$UNILOADER_SRC" ] && [ -d /usr/src/uniloader ]; then
+    UNILOADER_SRC=/usr/src/uniloader
+fi
+[ -n "$UNILOADER_SRC" ] && build_args+=(--uniloader-src "$UNILOADER_SRC")
+[ -n "$STOCK_FDT" ] && build_args+=(--stock-fdt "$STOCK_FDT")
+[ -n "$APPEND_BOOTARGS" ] && build_args+=(--append-bootargs "$APPEND_BOOTARGS")
+
+echo ">> building and auditing uniLoader boot.img from $BOOT_DIR"
+"$repo_root/boot/build-from-pmos.sh" "${build_args[@]}"
+
+new_img=$OUT_DIR/boot.img
+[ -f "$new_img" ] || die "expected $new_img was not created"
+
+# Validate Android boot magic before doing anything else.
+magic=$(head -c 8 "$new_img" | tr -d '\0')
+[ "$magic" = "ANDROID!" ] || die "$new_img does not start with ANDROID! magic"
+
+img_size=$(stat -c %s "$new_img")
+img_sha=$(sha256sum "$new_img" | awk '{print $1}')
+echo ">> audited boot.img ready: $new_img ($img_size bytes, sha256=${img_sha:0:16}...)"
+
+if [ "$DO_FLASH" != 1 ]; then
+    echo ">> build-only mode; $BOOT_PART was NOT modified."
+    echo "   To flash this image to the boot partition, re-run with --flash."
+    exit 0
+fi
+
+# 3. Flash safely to /dev/disk/by-partlabel/boot
+[ "$(id -u)" = 0 ] || die "--flash requires root"
+[ -b "$BOOT_PART" ] || die "boot partition block device not found: $BOOT_PART"
+
+part_size=$(blockdev --getsize64 "$BOOT_PART")
+if [ "$img_size" -gt "$part_size" ]; then
+    die "boot.img ($img_size bytes) exceeds $BOOT_PART size ($part_size bytes)"
+fi
+
+if [ "$ASSUME_YES" != 1 ]; then
+    echo ""
+    echo "WARNING: About to overwrite $BOOT_PART ($part_size bytes) with $new_img ($img_size bytes)."
+    echo "The SM-X700 has a single boot partition (no A/B slots). If it fails to boot, recover via"
+    echo "Download Mode (Vol Up + Vol Down + USB) and 'heimdall flash --BOOT <good-boot.img>'."
+    printf 'Type FLASH to continue: '
+    read -r reply
+    [ "$reply" = "FLASH" ] || { echo "aborted."; exit 1; }
+fi
+
+if [ "$DO_BACKUP" = 1 ]; then
+    ts=$(date +%Y%m%d-%H%M%S)
+    backup=$STATE_DIR/boot-backup-$ts.img
+    echo ">> backing up current $BOOT_PART -> $backup"
+    dd if="$BOOT_PART" of="$backup" bs=4M status=none
+    sha256sum "$backup" > "$backup.sha256"
+fi
+
+echo ">> flashing $new_img -> $BOOT_PART"
+dd if="$new_img" of="$BOOT_PART" bs=4M conv=fsync status=progress
+
+echo ">> verifying written bytes on $BOOT_PART"
+readback_sha=$(head -c "$img_size" "$BOOT_PART" | sha256sum | awk '{print $1}')
+if [ "$readback_sha" != "$img_sha" ]; then
+    die "readback checksum mismatch! expected=$img_sha actual=$readback_sha — DO NOT REBOOT; restore backup or flash via Heimdall!"
+fi
+
+echo ">> verified! $BOOT_PART updated (sha256=$readback_sha). Safe to reboot."

@@ -1,0 +1,6 @@
+.git
+work/
+kernel/work/
+build.conf
+__pycache__/
+*.pyc

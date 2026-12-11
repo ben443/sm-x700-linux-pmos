@@ -31,28 +31,47 @@ sensor work here follows its recipes.
 ## Layout
 
 ```
+Makefile             unified build targets (`make help` for the full list)
+build.sh             top-level build orchestrator (config, doctor, end-to-end & dev loops)
+build.conf.example   template for local paths/options (copy to build.conf, gitignored)
+docker/              containerized build environment (toolchain, android-tools, pmbootstrap)
 kernel/
   BASE.md            pinned upstream + how patches and config combine
+  versions.env       single source of truth for pinned kernel & uniLoader commits
   patches/           17 patches vs sm8450-mainline/linux @ bf1d29fc
   config/            x700.config (functional) + x700-debug.config (opt-in)
-  build.sh           fetch, patch, configure, build Image + DTB
+  build.sh           patch-aware, cached incremental build of Image + DTB
   regen-patches.sh   regenerate patches/ from an edited kernel tree
 boot/                boot.img assembly: uniLoader port, initramfs/firmware staging,
-                     layout audit (see boot/README.md)
+                     always-on layout audit (see boot/README.md)
 device/pmaports/     pmOS packages: kernel, device package, patched hexagonrpcd
-tools/               PC-side firmware extraction, ath11k board-file tool,
-                     sys-pm-vx suspend debug module
-docs/                INSTALL.md (start here), CHARGING.md, HACK-AUDIT.md
+tools/               PC-side firmware/ramdisk extraction, ath11k board-file tool,
+                     on-device boot updater, sys-pm-vx suspend debug module
+docs/                INSTALL.md (start here), ON-DEVICE-BOOT.md, CHARGING.md, HACK-AUDIT.md
 ```
 
 ## Quick start
 
-```
-kernel/build.sh                    # -> kernel/work/out/{Image,sm8450-samsung-gts8wifi.dtb}
+```sh
+make init-config                   # create build.conf and set FIRMWARE_DIR
+make doctor                        # check host dependencies (or use `make docker-image`)
+make all                           # extract stock ramdisk -> pmOS rootfs -> audited boot.img
 ```
 
-A full install (pmbootstrap image, boot image, firmware setup, flashing) is in
-[docs/INSTALL.md](docs/INSTALL.md).
+For fast kernel/modules/DTB development (or containerized builds without installing host toolchains):
+
+```sh
+make kernel                          # incremental, patch-aware -> Image, DTB, & kernel-modules.tar.gz
+make modules                         # build & stage kernel modules (including novatek-nvt-ts.ko)
+make push-modules TABLET_HOST=user@ip # install staged modules on tablet & run depmod
+make dev-boot                        # rebuild kernel + modules + boot.img with existing initramfs
+make pull-boot TABLET_HOST=user@ip   # pull /boot from tablet over SSH and rebuild boot.img
+make docker-kernel                   # build inside Docker (preserves host UID/GID)
+```
+
+Full install instructions (including manual steps and flashing) are in
+[docs/INSTALL.md](docs/INSTALL.md). On-device `uniLoader` updates are in
+[docs/ON-DEVICE-BOOT.md](docs/ON-DEVICE-BOOT.md).
 
 ## Kernel patches
 

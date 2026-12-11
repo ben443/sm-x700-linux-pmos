@@ -1,5 +1,8 @@
 Input: novatek-nvt-ts: support Samsung's NT36523 firmware
 
+Page select at 0x2FE00, Samsung touch-state values, firmware check,
+and TDDI probe retry/deferral while the shared panel DDIC resets.
+
 --- a/Documentation/devicetree/bindings/input/touchscreen/novatek,nvt-ts.yaml
 +++ b/Documentation/devicetree/bindings/input/touchscreen/novatek,nvt-ts.yaml
 @@ -16,6 +16,7 @@
@@ -46,7 +49,7 @@ Input: novatek-nvt-ts: support Samsung's NT36523 firmware
  	struct input_dev *input;
  	struct gpio_desc *reset_gpio;
  	struct regulator_bulk_data regulators[2];
-@@ -89,14 +105,38 @@
+@@ -89,14 +105,46 @@
  	return 0;
  }
  
@@ -69,6 +72,14 @@ Input: novatek-nvt-ts: support Samsung's NT36523 firmware
 +	return 0;
 +}
 +
++static bool nvt_ts_sec_params_valid(const u8 *buf, int width, int height)
++{
++	/* buf[0] is the firmware version, buf[1] its complement */
++	return (u8)(buf[0] + buf[1]) == 0xff &&
++	       width > 0 && width <= NVT_TS_MAX_SIZE &&
++	       height > 0 && height < NVT_TS_MAX_SIZE;
++}
++
  static irqreturn_t nvt_ts_irq(int irq, void *dev_id)
  {
  	struct nvt_ts_data *data = dev_id;
@@ -86,7 +97,7 @@ Input: novatek-nvt-ts: support Samsung's NT36523 firmware
  	error = nvt_ts_read_data(data->client, NVT_TS_TOUCH_START, data->buf,
  				 data->max_touches * NVT_TS_TOUCH_SIZE);
  	if (error)
-@@ -110,21 +150,31 @@
+@@ -110,21 +158,31 @@
  
  		slot = touch[0] >> NVT_TS_TOUCH_SLOT_SHIFT;
  		if (slot < 1 || slot > data->max_touches) {
@@ -130,16 +141,26 @@ Input: novatek-nvt-ts: support Samsung's NT36523 firmware
  		}
  
  		slot--;
-@@ -197,7 +247,7 @@
+@@ -153,6 +211,9 @@
+ 		return error;
+ 	}
+ 
++	if (data->chip->sec_fw)
++		(void)nvt_ts_set_page(data);
++
+ 	enable_irq(data->client->irq);
+ 	gpiod_set_value_cansleep(data->reset_gpio, 0);
+ 
+@@ -197,7 +258,7 @@
  static int nvt_ts_probe(struct i2c_client *client)
  {
  	struct device *dev = &client->dev;
 -	int error, width, height, irq_type;
-+	int error, width, height, irq_type, irq_flags;
++	int error, attempt, width = 0, height = 0, irq_type, irq_flags;
  	struct nvt_ts_data *data;
  	const struct nvt_ts_i2c_chip_data *chip;
  	struct input_dev *input;
-@@ -216,6 +266,7 @@
+@@ -216,6 +277,7 @@
  		return -EINVAL;
  
  	data->client = client;
@@ -147,7 +168,7 @@ Input: novatek-nvt-ts: support Samsung's NT36523 firmware
  	i2c_set_clientdata(client, data);
  
  	/*
-@@ -236,7 +287,8 @@
+@@ -236,7 +298,8 @@
  		return error;
  	}
  
@@ -157,20 +178,53 @@ Input: novatek-nvt-ts: support Samsung's NT36523 firmware
  	error = PTR_ERR_OR_ZERO(data->reset_gpio);
  	if (error) {
  		regulator_bulk_disable(ARRAY_SIZE(data->regulators), data->regulators);
-@@ -246,8 +298,10 @@
+@@ -244,28 +307,66 @@
+ 		return error;
+ 	}
  
- 	/* Wait for controller to come out of reset before params read */
- 	msleep(100);
+-	/* Wait for controller to come out of reset before params read */
+-	msleep(100);
 -	error = nvt_ts_read_data(data->client, NVT_TS_PARAMETERS_START,
 -				 data->buf, NVT_TS_PARAMS_SIZE);
-+	error = nvt_ts_set_page(data);
-+	if (!error)
-+		error = nvt_ts_read_data(data->client, NVT_TS_PARAMETERS_START,
-+					 data->buf, NVT_TS_PARAMS_SIZE);
++	/*
++	 * Wait for controller to come out of reset before params read.
++	 * On TDDI parts (sec_fw), the panel driver owns the shared reset and
++	 * may still be bringing the DDIC up; retry briefly and defer probe if
++	 * the controller is not ready yet.
++	 */
++	for (attempt = 0; attempt < (chip->sec_fw ? 5 : 1); attempt++) {
++		msleep(100);
++		error = nvt_ts_set_page(data);
++		if (!error)
++			error = nvt_ts_read_data(data->client, NVT_TS_PARAMETERS_START,
++						 data->buf, NVT_TS_PARAMS_SIZE);
++		if (error)
++			continue;
++
++		width  = get_unaligned_be16(&data->buf[NVT_TS_PARAMS_WIDTH]);
++		height = get_unaligned_be16(&data->buf[NVT_TS_PARAMS_HEIGHT]);
++		if (!chip->sec_fw || nvt_ts_sec_params_valid(data->buf, width, height))
++			break;
++
++		error = -EAGAIN;
++	}
  	gpiod_set_value_cansleep(data->reset_gpio, 1); /* Put back in reset */
  	regulator_bulk_disable(ARRAY_SIZE(data->regulators), data->regulators);
- 	if (error)
-@@ -258,14 +312,34 @@
+-	if (error)
++	if (error) {
++		if (chip->sec_fw) {
++			if (error == -EAGAIN)
++				dev_warn(dev, "TDDI firmware params not ready: %*ph\n",
++					 NVT_TS_PARAMS_SIZE, data->buf);
++			return dev_err_probe(dev, -EPROBE_DEFER,
++					     "TDDI touch controller not ready (%d)\n",
++					     error);
++		}
+ 		return error;
++	}
+ 
+-	width  = get_unaligned_be16(&data->buf[NVT_TS_PARAMS_WIDTH]);
+-	height = get_unaligned_be16(&data->buf[NVT_TS_PARAMS_HEIGHT]);
  	data->max_touches = data->buf[NVT_TS_PARAMS_MAX_TOUCH];
  	irq_type = data->buf[NVT_TS_PARAMS_IRQ_TYPE];
  
@@ -183,19 +237,12 @@ Input: novatek-nvt-ts: support Samsung's NT36523 firmware
 -			NVT_TS_PARAMS_SIZE, data->buf);
 -		return -EIO;
 +	if (chip->sec_fw) {
-+		dev_info(dev, "touchscreen parameters: %*ph\n",
-+			 NVT_TS_PARAMS_SIZE, data->buf);
-+
-+		/* buf[0] is the firmware version, buf[1] its complement */
-+		if ((u8)(data->buf[0] + data->buf[1]) != 0xff ||
-+		    !width || width > NVT_TS_MAX_SIZE ||
-+		    !height || height >= NVT_TS_MAX_SIZE) {
-+			dev_err(dev, "Firmware info is broken\n");
-+			return -EIO;
-+		}
-+
 +		if (!data->max_touches || data->max_touches > NVT_TS_MAX_TOUCHES)
 +			data->max_touches = NVT_TS_MAX_TOUCHES;
++
++		dev_info(dev, "Detected %dx%d touchscreen (fw 0x%02x, %d max touches, params %*ph)\n",
++			 width, height, data->buf[0], data->max_touches,
++			 NVT_TS_PARAMS_SIZE, data->buf);
 +
 +		irq_flags = 0;
 +	} else {
@@ -213,7 +260,7 @@ Input: novatek-nvt-ts: support Samsung's NT36523 firmware
  	}
  
  	dev_dbg(dev, "Detected %dx%d touchscreen with %d max touches\n",
-@@ -296,8 +370,7 @@
+@@ -296,8 +397,7 @@
  	input_set_drvdata(input, data);
  
  	error = devm_request_threaded_irq(dev, client->irq, NULL, nvt_ts_irq,
@@ -223,7 +270,7 @@ Input: novatek-nvt-ts: support Samsung's NT36523 firmware
  					  client->name, data);
  	if (error) {
  		dev_err(dev, "failed to request irq: %d\n", error);
-@@ -323,8 +396,14 @@
+@@ -323,8 +423,14 @@
  	.chip_id = 0x08,
  };
  
@@ -238,7 +285,7 @@ Input: novatek-nvt-ts: support Samsung's NT36523 firmware
  	{ .compatible = "novatek,nt36672a-ts", .data = &nvt_nt36672a_ts_data },
  	{ }
  };
-@@ -332,6 +411,7 @@
+@@ -332,6 +438,7 @@
  
  static const struct i2c_device_id nvt_ts_i2c_id[] = {
  	{ "nt11205-ts", (unsigned long) &nvt_nt11205_ts_data },

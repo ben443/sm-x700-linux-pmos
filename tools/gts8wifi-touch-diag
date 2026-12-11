@@ -1,0 +1,85 @@
+#!/bin/sh
+# Diagnose (and optionally reload) the NT36523 TDDI touchscreen on Galaxy Tab S8 (SM-X700).
+# Usage:
+#   gts8wifi-touch-diag             inspect kernel module, DT, I2C, IRQ, and input state
+#   sudo gts8wifi-touch-diag --reload   run depmod, reload novatek-nvt-ts, and show dmesg
+set -eu
+
+reload=0
+case "${1:-}" in
+    --reload) reload=1 ;;
+    -h|--help) sed -n '2,5p' "$0"; exit 0 ;;
+    "") ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+esac
+
+krel=$(uname -r)
+echo "==> Kernel: $krel"
+
+if [ "$reload" = 1 ]; then
+    [ "$(id -u)" = 0 ] || { echo "error: --reload requires root" >&2; exit 1; }
+    echo ">> running depmod -a $krel"
+    depmod -a "$krel"
+    echo ">> reloading novatek-nvt-ts"
+    modprobe -r novatek-nvt-ts 2>/dev/null || true
+    modprobe novatek-nvt-ts
+    sleep 1
+fi
+
+echo "==> Panel ID (from /proc/cmdline, if passed by bootloader)"
+if grep -o 'dsi_display0=[^ ]*' /proc/cmdline 2>/dev/null; then
+    echo "    (CSOT PPA957DB1 = 47F243 is supported; Tianma TL109BVMS2 needs a separate panel sequence)"
+else
+    echo "    (not present in /proc/cmdline — expected under uniLoader)"
+fi
+
+echo "==> Kernel module status (novatek-nvt-ts)"
+if grep -q '^novatek_nvt_ts ' /proc/modules 2>/dev/null; then
+    echo "    [OK] loaded in /proc/modules"
+elif grep -q 'novatek-nvt-ts\.ko' "/lib/modules/$krel/modules.builtin" 2>/dev/null; then
+    echo "    [OK] built into kernel (modules.builtin)"
+else
+    echo "    [WARN] novatek_nvt_ts is NOT currently loaded"
+fi
+
+ko=$(find "/lib/modules/$krel" -name 'novatek-nvt-ts.ko*' 2>/dev/null | head -1 || true)
+if [ -n "$ko" ]; then
+    echo "    [OK] module file present: $ko"
+else
+    echo "    [ERR] novatek-nvt-ts.ko missing under /lib/modules/$krel!"
+    echo "          Build and push kernel modules: make modules && make push-modules TABLET_HOST=..."
+fi
+
+if grep -q 'novatek,nt36523-ts' "/lib/modules/$krel/modules.alias" 2>/dev/null; then
+    echo "    [OK] modalias entry present in modules.alias"
+else
+    echo "    [WARN] modalias 'novatek,nt36523-ts' missing from modules.alias (run: sudo depmod -a)"
+fi
+
+echo "==> I2C device & driver binding (touchscreen@1 on i2c8)"
+found_i2c=0
+for d in /sys/bus/i2c/devices/*-0001; do
+    [ -e "$d" ] || continue
+    found_i2c=1
+    name=$(cat "$d/name" 2>/dev/null || echo "?")
+    modalias=$(cat "$d/modalias" 2>/dev/null || echo "?")
+    driver=$(basename "$(readlink -f "$d/driver" 2>/dev/null)" 2>/dev/null || echo "UNBOUND")
+    echo "    $d: name=$name driver=$driver modalias=$modalias"
+done
+if [ "$found_i2c" = 0 ]; then
+    echo "    [WARN] no *-0001 I2C device found under /sys/bus/i2c/devices"
+fi
+
+echo "==> Input devices"
+if grep -A 6 -iE 'nt36523|novatek|wacom' /proc/bus/input/devices 2>/dev/null; then
+    :
+else
+    echo "    [WARN] no Novatek/Wacom input device registered in /proc/bus/input/devices"
+fi
+
+echo "==> Interrupts"
+grep -iE 'nt36523|novatek|i2c' /proc/interrupts 2>/dev/null | head -n 10 || true
+
+echo "==> Recent dmesg lines"
+dmesg 2>/dev/null | grep -iE 'novatek|nvt|nt36523|touchscreen|i2c.*8|a94000' | tail -n 25 || \
+    echo "    (run as root to read dmesg)"

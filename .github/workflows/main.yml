@@ -1,10 +1,15 @@
-name: Build gts8wifi kernel and postmarketOS rootfs
+name: Build gts8wifi kernel and modules
 
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      build_rootfs:
+        description: "Also build the full postmarketOS rootfs image (disabled by default)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,7 +20,7 @@ concurrency:
 
 jobs:
   kernel:
-    name: Build SM-X700 kernel and DTB
+    name: Build SM-X700 kernel, DTB, and modules
     runs-on: ubuntu-24.04
     timeout-minutes: 90
 
@@ -28,27 +33,41 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             bc bison build-essential ca-certificates curl dwarves flex \
-            gcc-aarch64-linux-gnu git libelf-dev libncurses-dev libssl-dev \
-            python3
+            gcc-aarch64-linux-gnu git kmod libelf-dev libncurses-dev \
+            libssl-dev python3
 
       - name: Cache upstream kernel archive
         uses: actions/cache@v4
         with:
-          path: kernel/work/linux.tar.gz
+          path: kernel/work/linux-bf1d29fced6e156dd6090a9b6600a8c44259c114.tar.gz
           key: linux-sm8450-bf1d29fced6e156dd6090a9b6600a8c44259c114
 
       - name: Build kernel Image and device tree
         run: |
           chmod +x kernel/build.sh
-          CROSS_COMPILE=aarch64-linux-gnu- ./kernel/build.sh
+          CROSS_COMPILE=aarch64-linux-gnu- ./kernel/build.sh --no-modules
 
-      - name: Upload kernel artifacts
+      - name: Build and stage kernel modules
+        run: |
+          CROSS_COMPILE=aarch64-linux-gnu- ./kernel/build.sh --modules-only
+
+      - name: Verify touchscreen module and modalias
+        run: |
+          krel="$(cat kernel/work/out/kernel.release)"
+          echo "Kernel release: $krel"
+          test -f "kernel/work/out/modules/lib/modules/$krel/kernel/drivers/input/touchscreen/novatek-nvt-ts.ko"
+          grep -q 'novatek,nt36523-ts' "kernel/work/out/modules/lib/modules/$krel/modules.alias"
+          test -f kernel/work/out/kernel-modules.tar.gz
+
+      - name: Upload kernel and module artifacts
         uses: actions/upload-artifact@v4
         with:
           name: gts8wifi-kernel-${{ github.sha }}
           path: |
             kernel/work/out/Image
             kernel/work/out/sm8450-samsung-gts8wifi.dtb
+            kernel/work/out/kernel-modules.tar.gz
+            kernel/work/out/kernel.release
             kernel/work/out/.config
           if-no-files-found: error
           compression-level: 0
@@ -56,6 +75,8 @@ jobs:
 
   rootfs:
     name: Build postmarketOS rootfs and boot payload
+    # Disabled by default; trigger manually via workflow_dispatch with build_rootfs=true.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_rootfs }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
 
@@ -84,7 +105,7 @@ jobs:
         run: |
           # Initialize pmbootstrap without unsupported config commands.
           yes "" | pmbootstrap init --shallow-initial-clone
-          pmbootstrap config device gts8wifi
+          pmbootstrap config device samsung-gts8wifi
           pmbootstrap config ui plasma-desktop
           pmbootstrap config user user
           pmbootstrap config hostname gts8wifi

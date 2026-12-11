@@ -3,7 +3,7 @@ maintainer="kubierend <degroe44@gmail.com>"
 pkgname=device-samsung-gts8wifi
 pkgdesc="Samsung Galaxy Tab S8 (Wi-Fi)"
 pkgver=1.0
-pkgrel=3
+pkgrel=4
 url="https://postmarketos.org"
 license="MIT"
 arch="aarch64"
@@ -41,6 +41,8 @@ source="
 	50-wcn6855-wifi
 	gts8wifi-firmware-setup
 	gts8wifi-sensors-setup
+	gts8wifi-touch.conf
+	gts8wifi-touch-diag
 	mk-ath11k-board2.py
 	f2fs_extract.py
 	mk-tplg.py
@@ -70,6 +72,9 @@ package() {
 	# Device-signed firmware and 5 GHz Wi-Fi data come from the tablet's own partitions.
 	install -Dm755 "$srcdir"/gts8wifi-firmware-setup "$pkgdir"/usr/bin/gts8wifi-firmware-setup
 	install -Dm755 "$srcdir"/gts8wifi-sensors-setup "$pkgdir"/usr/bin/gts8wifi-sensors-setup
+	install -Dm755 "$srcdir"/gts8wifi-touch-diag "$pkgdir"/usr/bin/gts8wifi-touch-diag
+	install -Dm644 "$srcdir"/gts8wifi-touch.conf \
+		"$pkgdir"/usr/lib/modules-load.d/gts8wifi-touch.conf
 	install -Dm644 "$srcdir"/mk-ath11k-board2.py "$pkgdir"/usr/libexec/gts8wifi/mk-ath11k-board2.py
 	install -Dm644 "$srcdir"/f2fs_extract.py "$pkgdir"/usr/libexec/gts8wifi/f2fs_extract.py
 

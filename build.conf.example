@@ -1,0 +1,42 @@
+# Local build configuration for sm-x700-linux-pmos.
+# Copy to build.conf (gitignored) and fill in the paths for your machine.
+# Every setting here can also be overridden on the command line or via env vars.
+
+# Unzipped Samsung SM-X700 firmware directory (containing BL_*.tar.md5 & AP_*.tar.md5).
+# Required for extracting stock-boot/ramdisk (and optional PC-side firmware extraction).
+FIRMWARE_DIR=""
+
+# Stock Samsung boot ramdisk (extracted automatically into work/firmware/stock-boot/ramdisk
+# by `make extract-ramdisk` or `make extract-firmware`).
+STOCK_RAMDISK=""
+
+# Optional: live stock Android /sys/firmware/fdt dump to additionally audit stock
+# reserved-memory ranges before flashing.
+STOCK_FDT=""
+
+# Optional: local checkout of linux-firmware (only needed for offline `make stage-firmware`
+# so GPU/audio/sensors work on very first boot before running gts8wifi-firmware-setup).
+LINUX_FIRMWARE_DIR=""
+
+# postmarketOS / pmbootstrap settings
+PMOS_CHANNEL="edge"
+PMOS_UI="plasma-desktop"
+PMOS_INIT="systemd"
+PMOS_USER="user"
+PMOS_HOSTNAME="samsung-gts8wifi"
+# Optional: set to pass `--password` non-interactively to `pmbootstrap install`.
+# Leave empty to let pmbootstrap prompt interactively.
+PMOS_PASSWORD=""
+
+# Tablet SSH target for `make pull-boot` (e.g. user@192.168.1.50 or user@172.16.42.1)
+TABLET_HOST=""
+
+# Kernel / boot image options
+DEBUG="0"                # 1 = merge kernel/config/x700-debug.config
+DEBUG_INITRAMFS="0"      # 1 = append boot/initramfs-extras/usb-debug-tree (USB NCM + sshd)
+APPEND_BOOTARGS=""       # e.g. "earlycon=qcom_geni,0x0099c000 loglevel=7 ignore_loglevel"
+
+# Toolchain & directories (defaults work on most Linux hosts and inside Docker)
+CROSS_COMPILE="aarch64-linux-gnu-"
+WORK_DIR=""              # default: <repo>/work
+CACHE_DIR=""             # default: <WORK_DIR>/cache

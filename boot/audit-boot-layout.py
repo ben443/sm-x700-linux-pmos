@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Check arm64 payload placement and static DT memory reservations (no device I/O)."""
 import argparse
+import os
 import pathlib
+import platform
 import re
 import struct
 import subprocess
@@ -49,6 +51,10 @@ def uncovered(start, size, cover):
 
 
 def main():
+    default_cross = os.environ.get(
+        "CROSS_COMPILE",
+        "" if platform.machine() == "aarch64" else "aarch64-linux-gnu-",
+    )
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dtb", type=pathlib.Path, required=True)
     parser.add_argument("--stock", type=pathlib.Path)
@@ -56,6 +62,8 @@ def main():
     parser.add_argument("--ramdisk", type=pathlib.Path, required=True)
     parser.add_argument("--loader-config", type=pathlib.Path, required=True)
     parser.add_argument("--loader-elf", type=pathlib.Path)
+    parser.add_argument("--nm", default=f"{default_cross}nm",
+                        help="nm binary for inspecting --loader-elf")
     args = parser.parse_args()
     config = dict(re.findall(r"^(CONFIG_\w+)=(\S+)",
                              args.loader_config.read_text(), re.M))
@@ -93,7 +101,7 @@ def main():
         errors.append("kernel/initramfs exceed the arm64 32 GiB window")
     if args.loader_elf:
         output = subprocess.check_output(
-            ["aarch64-linux-gnu-nm", "-n", str(args.loader_elf)], text=True)
+            [args.nm, "-n", str(args.loader_elf)], text=True)
         symbols = {name: int(addr, 16) for addr, name in
                    re.findall(r"^([0-9a-f]+)\s+\w\s+(\S+)$", output, re.M)}
         # reloc.S copies _reloc_size bytes starting at _start (past _head).

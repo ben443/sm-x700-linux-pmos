@@ -1,34 +1,101 @@
 #!/usr/bin/env bash
-# Extract the device firmware from a Samsung SM-X700 firmware download, on a PC, without
-# root or loop mounts. Only needed when the tablet can't read its own partitions
-# (gts8wifi-firmware-setup does that by default); nothing proprietary is stored in this repo.
+# Extract Samsung SM-X700 stock boot ramdisk and (optionally) device firmware from a
+# Samsung firmware download, on a PC, without root or loop mounts.
+# Nothing proprietary is stored in this repo.
 #
-#   extract-firmware.sh FIRMWARE_DIR OUT_DIR
+#   extract-firmware.sh [--ramdisk-only] [--boot-img FILE] FIRMWARE_DIR OUT_DIR
 #
-# FIRMWARE_DIR: the unzipped download (BL_*.tar.md5 and AP_*.tar.md5)
-# OUT_DIR receives
-#   apnhlos/image/{a730_zap,adsp,slpi}.*          from NON-HLOS.bin (BL)
-#   vendor/firmware/qca6490/{amss20.bin,m3.bin,bdwlang.elf}
-#   vendor/etc/sensors/                           from the vendor partition in super (AP)
-# Copy OUT_DIR to the tablet and run:
-#   sudo gts8wifi-firmware-setup --apnhlos OUT_DIR/apnhlos --vendor OUT_DIR/vendor
-# The same apnhlos/image directory is what boot/stage-firmware.sh --modem-image takes.
+# FIRMWARE_DIR: the unzipped download (BL_*.tar.md5 and AP_*.tar.md5).
+#               May be omitted when using `--ramdisk-only --boot-img FILE`.
+# OUT_DIR receives:
+#   stock-boot/ramdisk                            from boot.img.lz4 (AP), needed by build-boot-img.sh
+#   apnhlos/image/{a730_zap,adsp,slpi}.*          from NON-HLOS.bin (BL)  [skipped with --ramdisk-only]
+#   vendor/firmware/qca6490/{amss20.bin,m3.bin,bdwlang.elf}               [skipped with --ramdisk-only]
+#   vendor/etc/sensors/                           from vendor in super (AP)
 #
-# Needs: tar, lz4, mtools, python3, and simg2img + lpunpack (android-tools; run through nix
-# if they are not installed). Scratch space: ~25 GB while super is unpacked.
+# Full extraction needs: tar, lz4, mtools, python3, and simg2img + lpunpack (android-tools;
+# falls back to nix if installed). Scratch space: ~25 GB while super is unpacked.
+# `--ramdisk-only` needs only: tar, lz4, python3 (and ~100 MB scratch space).
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-fw=${1:?firmware dir}; out=${2:?output dir}
+
+ramdisk_only=0
+boot_img_override=
+pos=()
+while [ $# -gt 0 ]; do
+    case $1 in
+        --ramdisk-only) ramdisk_only=1; shift ;;
+        --boot-img) boot_img_override=$2; shift 2 ;;
+        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+        -*) echo "unknown option: $1" >&2; exit 2 ;;
+        *) pos+=("$1"); shift ;;
+    esac
+done
+
+if [ -n "$boot_img_override" ] && [ "${#pos[@]}" -eq 1 ]; then
+    fw=
+    out=${pos[0]}
+elif [ "${#pos[@]}" -eq 2 ]; then
+    fw=${pos[0]}
+    out=${pos[1]}
+else
+    sed -n '2,18p' "$0" >&2
+    exit 2
+fi
+
 mkdir -p "$out"; out=$(cd "$out" && pwd)
 tmp=$(mktemp -d -p "$out"); trap 'rm -rf "$tmp"' EXIT
 
 android_tool() {
-    if command -v "$1" >/dev/null; then "$@"
-    else nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#android-tools --command "$@"; fi
+    if command -v "$1" >/dev/null 2>&1; then
+        "$@"
+    elif command -v nix >/dev/null 2>&1; then
+        nix --extra-experimental-features 'nix-command flakes' shell nixpkgs#android-tools --command "$@"
+    else
+        echo "error: required tool '$1' not found in PATH." >&2
+        echo "  Install android-tools (or run gts8wifi-firmware-setup on the tablet instead," >&2
+        echo "  using --ramdisk-only here to extract only stock-boot/ramdisk)." >&2
+        exit 1
+    fi
 }
 
-bl=$(ls "$fw"/BL_*.tar.md5 | head -1)
-ap=$(ls "$fw"/AP_*.tar.md5 | head -1)
+find_one() {
+    local pattern=$1 label=$2 match
+    match=$(compgen -G "$pattern" | head -1 || true)
+    [ -n "$match" ] || { echo "error: could not find $label matching $pattern" >&2; exit 1; }
+    printf '%s\n' "$match"
+}
+
+ap=
+if [ -n "$fw" ]; then
+    ap=$(find_one "$fw/AP_*.tar.md5" "AP tarball")
+fi
+
+echo ">> stock-boot ramdisk (needed by ABL / build-boot-img.sh)"
+if [ -n "$boot_img_override" ]; then
+    boot_img=$boot_img_override
+else
+    tar -xOf "$ap" boot.img.lz4 | lz4 -dc > "$tmp/boot.img"
+    boot_img=$tmp/boot.img
+fi
+rm -rf "$out/stock-boot"; mkdir -p "$out/stock-boot"
+if [ -n "${UNPACK_BOOTIMG:-}" ]; then
+    $UNPACK_BOOTIMG --boot_img "$boot_img" --out "$out/stock-boot" >/dev/null
+elif command -v unpack_bootimg >/dev/null 2>&1; then
+    unpack_bootimg --boot_img "$boot_img" --out "$out/stock-boot" >/dev/null
+else
+    python3 "$here/unpack-boot-ramdisk.py" "$boot_img" "$out/stock-boot/ramdisk"
+fi
+[ -f "$out/stock-boot/ramdisk" ] || { echo "error: failed to extract stock-boot/ramdisk" >&2; exit 1; }
+rm -f "$tmp/boot.img"
+
+if [ "$ramdisk_only" = 1 ]; then
+    echo "done: $out/stock-boot/ramdisk"
+    exit 0
+fi
+
+[ -n "$fw" ] || { echo "error: FIRMWARE_DIR is required for full firmware extraction" >&2; exit 2; }
+bl=$(find_one "$fw/BL_*.tar.md5" "BL tarball")
 
 echo ">> NON-HLOS (GPU zap, audio DSP, sensor DSP)"
 tar -xOf "$bl" NON-HLOS.bin.lz4 | lz4 -dc > "$tmp/NON-HLOS.bin"
@@ -51,4 +118,4 @@ for f in amss20.bin m3.bin bdwlang.elf; do
         "$out/vendor/firmware/qca6490/$f"
 done
 python3 "$here/f2fs_extract.py" "$tmp/vendor.img" extractdir /etc/sensors "$out/vendor/etc/sensors"
-echo "done: $out/{apnhlos,vendor}"
+echo "done: $out/{stock-boot,apnhlos,vendor}"
