@@ -5,6 +5,7 @@
 #     -> $workdir/out/modules/lib/modules/<release>/   + $workdir/out/kernel-modules.tar.gz
 # Options / env:
 #   --debug / DEBUG=1              also merge config/x700-debug.config
+#   --no-nethunter / NETHUNTER=0   skip merging config/nethunter-pro.config
 #   --dtb-only / DTB_ONLY=1        build only the DTB (fast DTS iteration)
 #   --modules / MODULES=1          build & stage kernel modules (default: 1)
 #   --no-modules / MODULES=0       skip building kernel modules (Image + DTB only)
@@ -22,6 +23,7 @@ source "$here/versions.env"
 work=
 cache=${CACHE_DIR:-}
 debug=${DEBUG:-0}
+nethunter=${NETHUNTER:-1}
 dtb_only=${DTB_ONLY:-0}
 modules=${MODULES:-1}
 modules_only=${MODULES_ONLY:-0}
@@ -31,6 +33,8 @@ clean=${CLEAN:-0}
 while [ $# -gt 0 ]; do
     case $1 in
         --debug) debug=1; shift ;;
+        --nethunter) nethunter=1; shift ;;
+        --no-nethunter) nethunter=0; shift ;;
         --dtb-only) dtb_only=1; modules=0; shift ;;
         --modules) modules=1; shift ;;
         --no-modules) modules=0; shift ;;
@@ -39,7 +43,7 @@ while [ $# -gt 0 ]; do
         --clean) clean=1; shift ;;
         --work) work=$2; shift 2 ;;
         --cache) cache=$2; shift 2 ;;
-        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
         -*) echo "unknown option: $1" >&2; exit 2 ;;
         *) work=$1; shift ;;
     esac
@@ -112,18 +116,19 @@ fi
 export ARCH=arm64 CROSS_COMPILE
 
 frags=("$here/config/x700.config")
+[ "$nethunter" = 1 ] && frags+=("$here/config/nethunter-pro.config")
 [ "$debug" = 1 ] && frags+=("$here/config/x700-debug.config")
 
 config_stamp=$(
     {
-        printf 'patch=%s\ndebug=%s\n' "$patch_stamp" "$debug"
+        printf 'patch=%s\nnethunter=%s\ndebug=%s\n' "$patch_stamp" "$nethunter" "$debug"
         sha256sum "${frags[@]}"
     } | sha256sum | awk '{print $1}'
 )
 
 if [ "$reconfig" = 1 ] || [ ! -f "$out/.config" ] || [ ! -f "$out/.overlay-config-stamp" ] \
     || [ "$(cat "$out/.overlay-config-stamp")" != "$config_stamp" ]; then
-    echo ">> configuring kernel (DEBUG=$debug)"
+    echo ">> configuring kernel (NETHUNTER=$nethunter DEBUG=$debug)"
     make -C "$src" O="$out" defconfig sm8450.config
     (cd "$out" && "$src/scripts/kconfig/merge_config.sh" -m .config "${frags[@]}")
     make -C "$src" O="$out" olddefconfig
@@ -184,6 +189,16 @@ if [ "$modules" = 1 ] && [ "$dtb_only" != 1 ]; then
         echo ">> verified touchscreen driver: built-in (novatek-nvt-ts)"
     else
         echo "!! warning: novatek-nvt-ts touchscreen module was NOT found in staged modules!" >&2
+    fi
+
+    # Verify the MSM DRM module is present when CONFIG_DRM_MSM=m
+    if grep -q '^CONFIG_DRM_MSM=m$' "$out/.config" 2>/dev/null; then
+        msm_mod=$(find "$out/modules/lib/modules/$krel" -name 'msm.ko*' | head -1 || true)
+        if [ -n "$msm_mod" ]; then
+            echo ">> verified MSM DRM module: ${msm_mod#$out/modules/}"
+        else
+            echo "!! warning: msm.ko was NOT found in staged modules despite CONFIG_DRM_MSM=m!" >&2
+        fi
     fi
 
     tar -C "$out/modules" -czf "$out/kernel-modules.tar.gz" lib/modules

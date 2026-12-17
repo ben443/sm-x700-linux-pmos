@@ -38,8 +38,8 @@ docker/              containerized build environment (toolchain, android-tools, 
 kernel/
   BASE.md            pinned upstream + how patches and config combine
   versions.env       single source of truth for pinned kernel & uniLoader commits
-  patches/           17 patches vs sm8450-mainline/linux @ bf1d29fc
-  config/            x700.config (functional) + x700-debug.config (opt-in)
+  patches/           19 patches vs sm8450-mainline/linux @ bf1d29fc (incl. Kali Wi-Fi injection)
+  config/            x700.config (functional, DRM_MSM=m) + nethunter-pro.config + x700-debug.config (opt-in)
   build.sh           patch-aware, cached incremental build of Image + DTB
   regen-patches.sh   regenerate patches/ from an edited kernel tree
 boot/                boot.img assembly: uniLoader port, initramfs/firmware staging,
@@ -91,6 +91,7 @@ Full install instructions (including manual steps and flashing) are in
 | 0014 | Parade PS5169 USB3/DP redriver | new driver, needs a binding |
 | 0015-0016 | LPASS LPI pinctrl + codec macros: runtime PM for the LPASS clock votes (lets the SoC reach CX collapse) | yes |
 | 0017 | the board DTS | yes |
+| 0018-0019 | Kali Wi-Fi monitor-mode packet injection / channel switch + carl9170 sniffer promisc | Kali downstream |
 
 ## Firmware and legal
 

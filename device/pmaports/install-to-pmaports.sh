@@ -27,6 +27,7 @@ for pkg in device-samsung-gts8wifi linux-postmarketos-qcom-sm8450; do
 done
 rm -rf "$pm/temp/hexagonrpcd"; cp -r "$here/hexagonrpcd" "$pm/temp/hexagonrpcd"
 cp "$root"/kernel/patches/*.patch "$root"/kernel/config/x700.config \
+    "$root"/kernel/config/nethunter-pro.config \
     "$pm/device/testing/linux-postmarketos-qcom-sm8450/"
 cp "$root"/tools/mk-ath11k-board2.py "$root"/tools/f2fs_extract.py \
     "$root"/tools/gts8wifi-touch-diag "$root"/boot/tools/mk-tplg.py \

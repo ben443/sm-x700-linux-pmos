@@ -6,7 +6,7 @@ maintainer="kubierend <degroe44@gmail.com>"
 _flavor="postmarketos-qcom-sm8450"
 pkgname=linux-$_flavor
 pkgver=6.13_rc3
-pkgrel=1
+pkgrel=2
 pkgdesc="Mainline kernel fork for Qualcomm SM8450 (Waipio) devices"
 arch="aarch64"
 _carch="arm64"
@@ -33,6 +33,7 @@ _commit="bf1d29fced6e156dd6090a9b6600a8c44259c114"
 source="
 	$pkgname-$_commit.tar.gz::https://github.com/sm8450-mainline/linux/archive/$_commit.tar.gz
 	x700.config
+	nethunter-pro.config
 	$(cd "$startdir" && ls 0*.patch 2>/dev/null | tr '\n' ' ')
 "
 builddir="$srcdir/linux-$_commit"
@@ -40,9 +41,10 @@ builddir="$srcdir/linux-$_commit"
 prepare() {
 	default_prepare  # applies every *.patch in $source
 
-	# defconfig + sm8450.config (upstream), then the functional x700 fragment
+	# defconfig + sm8450.config (upstream), then x700 + NetHunter Pro fragments
 	make ARCH="$_carch" defconfig sm8450.config
-	KCONFIG_CONFIG=.config ./scripts/kconfig/merge_config.sh -m .config "$srcdir"/x700.config
+	KCONFIG_CONFIG=.config ./scripts/kconfig/merge_config.sh -m .config \
+		"$srcdir"/x700.config "$srcdir"/nethunter-pro.config
 	make ARCH="$_carch" olddefconfig
 }
 

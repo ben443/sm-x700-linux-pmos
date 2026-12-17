@@ -2,7 +2,7 @@
 
 | Package | What |
 |---|---|
-| `linux-postmarketos-qcom-sm8450` | `sm8450-mainline/linux` @ `bf1d29fc` + `kernel/patches/*` + `kernel/config/x700.config` |
+| `linux-postmarketos-qcom-sm8450` | `sm8450-mainline/linux` @ `bf1d29fc` + `kernel/patches/*` + `kernel/config/{x700,nethunter-pro}.config` |
 | `device-samsung-gts8wifi` | deviceinfo and the device's userland, see below |
 | `device-samsung-gts8wifi-plasma` | metapackage, auto-installed with Plasma: on-screen keyboard (plasma-keyboard + KWin setting), Dolphin, Ark, Konsole, Kate, Okular, Gwenview, Spectacle, Chromium, Discover + Flatpak, ... |
 | `device-samsung-gts8wifi-tools` | metapackage: i2c-tools, libgpiod, evtest, iw, alsa-utils, kmscube, ... |

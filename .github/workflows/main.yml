@@ -51,12 +51,22 @@ jobs:
         run: |
           CROSS_COMPILE=aarch64-linux-gnu- ./kernel/build.sh --modules-only
 
-      - name: Verify touchscreen module and modalias
+      - name: Verify touchscreen, DRM MSM, and NetHunter Pro modules
         run: |
           krel="$(cat kernel/work/out/kernel.release)"
+          moddir="kernel/work/out/modules/lib/modules/$krel"
           echo "Kernel release: $krel"
-          test -f "kernel/work/out/modules/lib/modules/$krel/kernel/drivers/input/touchscreen/novatek-nvt-ts.ko"
-          grep -q 'novatek,nt36523-ts' "kernel/work/out/modules/lib/modules/$krel/modules.alias"
+          test -f "$moddir/kernel/drivers/input/touchscreen/novatek-nvt-ts.ko"
+          grep -q 'novatek,nt36523-ts' "$moddir/modules.alias"
+          grep -q '^CONFIG_DRM_MSM=m$' kernel/work/out/.config
+          test -f "$moddir/kernel/drivers/gpu/drm/msm/msm.ko"
+          grep -q '^CONFIG_CFG80211_WEXT=y$' kernel/work/out/.config
+          grep -q '^CONFIG_USB_CONFIGFS_F_HID=y$' kernel/work/out/.config
+          grep -q '^CONFIG_ANDROID_BINDERFS=y$' kernel/work/out/.config
+          test -f "$moddir/kernel/drivers/net/wireless/ath/ath9k/ath9k_htc.ko"
+          test -f "$moddir/kernel/drivers/net/wireless/realtek/rtw88/rtw88_8812au.ko"
+          test -f "$moddir/kernel/drivers/net/wireless/mediatek/mt76/mt76x2/mt76x2u.ko"
+          test -f "$moddir/kernel/net/can/can-raw.ko"
           test -f kernel/work/out/kernel-modules.tar.gz
 
       - name: Upload kernel and module artifacts

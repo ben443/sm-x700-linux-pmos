@@ -68,6 +68,20 @@ autosuspend). Wired up for SM8450."
 Same reason as the LPI pinctrl change: the LPASS_HW_MACRO/DCODEC votes were
 held from probe and kept the ADSP's CX vote up while audio was idle."
 "0017-arm64-dts-qcom-add-sm8450-samsung-gts8wifi|arch/arm64/boot/dts/qcom/Makefile arch/arm64/boot/dts/qcom/sm8450-samsung-gts8wifi.dts|arm64: dts: qcom: add the Samsung Galaxy Tab S8 (SM-X700)"
+"0018-wifi-kali-packet-injection-and-monitor-channel|net/mac80211/tx.c net/wireless/chan.c drivers/net/wireless/zydas/zd1211rw/zd_mac.c drivers/net/wireless/realtek/rtl818x/rtl8187/dev.c|wifi: kali: enable monitor-mode packet injection and channel switching
+
+Port of Kali Linux's kali-wifi-injection.patch for Linux 6.13:
+- mac80211: skip sequence renumbering and set IEEE80211_TX_CTL_NO_ACK on
+  uncooked injected frames; avoid overwriting QoS headers in monitor mode.
+- cfg80211: allow monitor channel switching even when another virtual
+  interface is active (prevents -EBUSY / fixed channel -1 in aircrack-ng).
+- zd1211rw: enable sniffer RX filter and report dBm signal strength.
+- rtl8187: avoid setting MOREFRAG in monitor mode where ACKs are not received."
+"0019-wifi-carl9170-enable-sniffer-mode-promisc-flag|drivers/net/wireless/ath/carl9170/mac.c|wifi: carl9170: enable sniffer mode promisc flag to fix injection
+
+Port of Kali Linux's wireless-carl9170-Enable-sniffer-mode-promisc-flag-t.patch:
+enable AR9170_MAC_SNIFFER_ENABLE_PROMISC and AR9170_MAC_FTF_MONITOR when
+sniffer mode is active so aireplay-ng receives probe responses for spoofed MACs."
 )
 
 listed=()
